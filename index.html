@@ -1398,7 +1398,15 @@ function sdBox(px, py, cx, cy, hx, hy, r){
   return Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - r;
 }
 function smin(a, b, k){ const h = clamp(0.5 + 0.5 * (b - a) / k, 0, 1); return b * (1 - h) + a * h - k * h * (1 - h); }
-const bottleSD = (x, y) => smin(sdBox(x, y, 0, 57, 58, 138, 24), sdBox(x, y, 0, -120, 25, 40, 8), 40);   // 그림(페트병) 안쪽에 맞춘 모양
+// 페트병 그림의 테두리를 4px 간격으로 잰 반폭 (y: -215부터). 안쪽 벽 두께만큼 빼서 씀
+const BOT_PROF = [0, 0, 26.8, 32.2, 32.8, 32.8, 33.5, 33.5, 32.2, 32.2, 32.2, 32.2, 30.8, 29.5, 29.5, 29.5, 30.2, 32.8, 36.8, 40.2, 43.6, 46.2, 49.6, 51.6, 53.6, 56.3, 58.3, 59.6, 61.6, 63.0, 64.3, 65.0, 65.7, 66.3, 65.7, 63.6, 63.6, 63.6, 64.3, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 63.6, 63.6, 63.6, 65.0, 65.0, 64.3, 63.0, 61.6, 60.3, 59.0, 59.0, 59.0, 59.6, 60.3, 61.0, 60.3, 60.3, 60.3, 61.6, 63.0, 63.6, 62.3, 62.3, 62.3, 63.0, 64.3, 65.0, 63.6, 63.6, 63.6, 63.6, 65.0, 65.0, 64.3, 64.3, 64.3, 64.3, 65.7, 65.7, 65.0, 64.3, 63.6, 63.0, 61.6, 60.3, 58.3, 56.3, 52.9, 47.6, 20.8, 12.1, 12.1];
+function botHW(y){
+  const f = (y + 215) / 4, i = Math.floor(f);
+  if (i < 0 || i >= BOT_PROF.length - 1) return 0;
+  return BOT_PROF[i] + (BOT_PROF[i + 1] - BOT_PROF[i]) * (f - i);
+}
+// 안쪽이면 음수: 옆벽(그림 모양), 뚜껑 아래, 바닥
+const bottleSD = (x, y) => Math.max(Math.abs(x) - (botHW(y) - 7), -162 - y, y - 203);
 const BOT_W = 134, BOT_H = 430, BOT_T = -215;
 // 윤곽선 미리 계산 (그리기용)
 const BOTTLE_POLY = (() => {
@@ -1736,7 +1744,9 @@ function pbStep(dt){
     PB.w = Math.max(34, PB.w - 170 * (1 - need) * dt);
     if (PB.cap) PB.closedT += dt; else PB.openT += dt;
   } else {
-    PB.w = Math.min(PB_W0, PB.w + (PB.cap ? 220 * Math.max(0, p - 1) + 30 : 30) * dt);
+    // 손을 떼면: 안에 눌린 공기(처음보다 큰 압력)가 있을 때만 다시 펴짐.
+    // 찌그러진 채로 압력이 처음과 같으면(뚜껑을 열고 찌그러뜨린 경우) 그대로 남음
+    if (PB.cap){ const wEq = Math.min(PB_W0, (PB.parts.length * PB_A0 / PB_N0 - PB_NECK * 2 * 56) / PB_H); if (wEq > PB.w) PB.w = Math.min(wEq, PB.w + Math.max(20, (wEq - PB.w) * 4) * dt); }
   }
   const hw = PB.w / 2 - 7;
   // 뚜껑을 열면 입자가 드나들어 처음과 같은 정도가 됨
@@ -1749,7 +1759,7 @@ function pbStep(dt){
       PB.leak -= 1;
       let k = 0; PB.parts.forEach((q, i) => { if (q.y < PB.parts[k].y) k = i; });
       const q = PB.parts.splice(k, 1)[0];
-      PB.out.push({ x:rnd(-12, 12), y:PB_TOP - 50, vx:rnd(-80, 80), vy:-rnd(220, 320), t:0 });
+      PB.out.push({ x:rnd(-12, 12), y:PB_TOP - 50, vx:rnd(-80, 80), vy:-rnd(320, 420), t:0 });
     }
     if (PB.leak > 1) PB.leak = 1;
   }
@@ -1763,12 +1773,12 @@ function pbStep(dt){
     if (!inNeck && q.y < PB_TOP + 7 && Math.abs(q.x) > PB_NECK - 7){ q.y = PB_TOP + 7; if (q.vy < 0){ q.vy = -q.vy; gasHit(q.x, q.y - 7, 0, -1); } }
     if (q.y < PB_TOP - 56 + 7){
       if (PB.cap){ q.y = PB_TOP - 56 + 7; if (q.vy < 0){ q.vy = -q.vy; gasHit(q.x, q.y - 7, 0, -1); } }
-      else { const target = Math.round(PB_N0 * pbArea(PB.w) / PB_A0); if (PB.parts.length > target){ PB.out.push({ x:q.x, y:q.y, vx:q.vx * 0.6, vy:q.vy, t:0 }); return false; } q.vy = Math.abs(q.vy); }
+      else { const target = Math.round(PB_N0 * pbArea(PB.w) / PB_A0); if (PB.parts.length > target){ PB.out.push({ x:q.x, y:q.y, vx:q.vx * 0.5, vy:-Math.abs(q.vy) - 150, t:0 }); return false; } q.vy = Math.abs(q.vy); }
     }
     return true;
   });
   PB.out.forEach(o => { o.x += o.vx * dt; o.y += o.vy * dt; o.t += dt; });
-  PB.out = PB.out.filter(o => o.t < 1.2);
+  PB.out = PB.out.filter(o => o.t < 0.7);
 }
 function pbDraw(ctx){
   const cx = PB_C.x, cy = PB_C.y, hw = PB.w / 2, crush = 1 - PB.w / PB_W0;
@@ -1787,7 +1797,7 @@ function pbDraw(ctx){
   if (PB.cap){ ctx.fillStyle = '#62b8e0'; ctx.strokeStyle = '#5a4632'; ctx.lineWidth = 3.5; rr(ctx, cx - 32, cy + PB_TOP - 82, 64, 30, 6); ctx.fill(); ctx.stroke(); }
   else { ctx.fillStyle = '#62b8e0'; ctx.strokeStyle = '#5a4632'; ctx.lineWidth = 3.5; rr(ctx, cx + 150, cy + PB_BOT - 26, 64, 30, 6); ctx.fill(); ctx.stroke(); label(ctx, cx + 182, cy + PB_BOT + 22, '뚜껑', '#2f6f94', 18); }
   drawParticles(ctx, PB.parts, cx, cy);
-  PB.out.forEach(o => { ctx.globalAlpha = Math.max(0, 1 - o.t / 1.2); ball(ctx, cx + o.x, cy + o.y, 7, '#9cc8ff', '#1f63d6'); ctx.globalAlpha = 1; });
+  PB.out.forEach(o => { ctx.globalAlpha = Math.max(0, 1 - o.t / 0.7); ball(ctx, cx + o.x, cy + o.y, 7, '#9cc8ff', '#1f63d6'); ctx.globalAlpha = 1; });
   drawFlashes(ctx, cx, cy, true);
   // 양손
   [-1, 1].forEach(sd => {
@@ -1967,9 +1977,9 @@ function vaStep(dt){
     else VA.refill = false;
   }
   VA.leaving.forEach(o => { o.t += dt; o.x += (VA_PORT.x - o.x) * Math.min(1, dt * 7); o.y += (VA_PORT.y - o.y) * Math.min(1, dt * 7);
-    if (o.t > 0.3 && !o.sent){ o.sent = true; VA.puffs.push({ x:VA_KNOB.x + 26, y:VA_KNOB.y + 40, vx:rnd(40, 110), vy:-rnd(40, 100), t:0 }); } });
+    if (o.t > 0.3 && !o.sent){ o.sent = true; VA.puffs.push({ x:VA_KNOB.x + 26, y:VA_KNOB.y + 40, vx:rnd(120, 220), vy:-rnd(150, 260), t:0 }); } });
   VA.leaving = VA.leaving.filter(o => o.t < 0.32);
-  VA.puffs.forEach(f => { f.t += dt; f.x += f.vx * dt; f.y += f.vy * dt; }); VA.puffs = VA.puffs.filter(f => f.t < 1.2);
+  VA.puffs.forEach(f => { f.t += dt; f.x += f.vx * dt; f.y += f.vy * dt; }); VA.puffs = VA.puffs.filter(f => f.t < 0.7);
   const L = VA_BOX.l - VA_C.x + 6, Rr = VA_BOX.r - VA_C.x - 6, T = VA_BOX.t - VA_C.y + 6, B = VA_BOX.b - VA_C.y - 6;
   VA.outs.forEach(p => {
     p.x += p.vx * dt; p.y += p.vy * dt;
@@ -1989,7 +1999,7 @@ function vaDraw(ctx){
   }
   VA.outs.forEach(p => ball(ctx, cx + p.x, cy + p.y, 5.5, '#9cc8ff', '#1f63d6'));
   VA.leaving.forEach(o => ball(ctx, o.x, o.y, 5.5, '#9cc8ff', '#1f63d6'));
-  VA.puffs.forEach(f => { ctx.globalAlpha = Math.max(0, 1 - f.t / 1.2); ball(ctx, f.x, f.y, 5.5, '#9cc8ff', '#1f63d6'); ctx.globalAlpha = 1; });
+  VA.puffs.forEach(f => { ctx.globalAlpha = Math.max(0, 1 - f.t / 0.7); ball(ctx, f.x, f.y, 5.5, '#9cc8ff', '#1f63d6'); ctx.globalAlpha = 1; });
   drawFlashes(ctx, cx, cy, true);
   // 뚜껑 펌프를 누르는 손
   const push = VA.anim > 0 ? Math.sin((1 - VA.anim / 0.6) * Math.PI) : 0;
